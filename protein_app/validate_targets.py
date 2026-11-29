@@ -52,6 +52,7 @@ def load_targets(csv_path: Path | None = None) -> list[dict[str, Any]]:
                     "pdb_release_date": row["pdb_release_date"].strip(),
                     "possibly_in_training_set": row["possibly_in_training_set"].strip().lower()
                     in ("true", "1", "yes"),
+                    "uniprot_range": row.get("uniprot_range", "").strip(),
                 }
             )
     return targets

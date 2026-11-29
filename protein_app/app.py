@@ -74,33 +74,68 @@ def handle_get_structure(
     method: str,
     uniprot_id: str,
     sequence_input: str,
+    residue_range: str = "",
     progress=gr.Progress(track_tqdm=True),
-) -> tuple[str, str, str, str, Any, Any, str | None, dict[str, Any]]:
+) -> tuple[str, str, str, str, Any, Any, Any, str | None, dict[str, Any]]:
     """Handler for obtaining a 3D structure via AlphaFold DB or prediction."""
     clean_unp = (uniprot_id or "").strip().upper()
     clean_seq = (sequence_input or "").strip()
+    range_str = (residue_range or "").strip()
 
     try:
+        range_tuple = parse.parse_residue_range(range_str) if range_str else None
+
         if method == "Fetch from AlphaFold DB (instant, no GPU)":
             if not clean_unp:
                 raise ValueError("Please provide a valid UniProt accession (e.g. 'P0CG48' for Ubiquitin).")
 
             progress(0.2, desc="Querying AlphaFold DB API...")
             af_res = fetch.fetch_alphafold_db(clean_unp)
-            pdb_path = af_res["pdb_path"]
-            pae_path = af_res["pae_path"]
-            source_name = f"AlphaFold DB ({clean_unp})"
+            raw_pdb = af_res["pdb_path"]
+            raw_pae = af_res["pae_path"]
+
+            if range_tuple:
+                start_r, end_r = range_tuple
+                progress(0.4, desc=f"Slicing structure to residues {start_r}-{end_r}...")
+                sliced_pdb = DATA_DIR / "structures" / f"afdb_{clean_unp}_{start_r}_{end_r}.pdb"
+                pdb_path = parse.slice_pdb_by_residue_range(raw_pdb, start_r, end_r, sliced_pdb)
+                if raw_pae and Path(raw_pae).exists():
+                    sliced_pae = DATA_DIR / "structures" / f"afdb_{clean_unp}_{start_r}_{end_r}_pae.json"
+                    pae_path = parse.slice_pae_by_residue_range(raw_pae, start_r, end_r, sliced_pae)
+                else:
+                    pae_path = None
+                source_name = f"AlphaFold DB ({clean_unp}:{start_r}-{end_r})"
+            else:
+                pdb_path = raw_pdb
+                pae_path = raw_pae
+                source_name = f"AlphaFold DB ({clean_unp})"
+
             is_stub = False
         else:
             # Predict with AlphaFold
             progress(0.1, desc="Validating sequence...")
             if clean_seq:
-                target_seq = clean_seq
+                if range_tuple:
+                    start_r, end_r = range_tuple
+                    target_seq = clean_seq[start_r - 1 : end_r]
+                else:
+                    target_seq = clean_seq
                 target_name = clean_unp if clean_unp else "custom_protein"
             elif clean_unp:
                 progress(0.2, desc="Fetching sequence from UniProt...")
-                _, target_seq = fetch.fetch_uniprot_sequence(clean_unp)
-                target_name = clean_unp
+                _, full_seq = fetch.fetch_uniprot_sequence(clean_unp)
+                if range_tuple:
+                    start_r, end_r = range_tuple
+                    target_seq = full_seq[start_r - 1 : end_r]
+                    target_name = f"{clean_unp}_{start_r}_{end_r}"
+                else:
+                    target_seq = full_seq
+                    target_name = clean_unp
+                    if len(target_seq) > 400:
+                        raise ValueError(
+                            f"UniProt sequence for {clean_unp} has {len(target_seq)} residues, which exceeds the 400-residue limit for Colab GPU.\n"
+                            f"Please specify a domain residue range (e.g. '1-76' for Ubiquitin) in the 'Residue range' box."
+                        )
             else:
                 raise ValueError("Please enter a UniProt ID or paste an amino acid sequence.")
 
@@ -118,7 +153,7 @@ def handle_get_structure(
         parsed = parse.parse_structure_and_confidence(pdb_path, pae_path=pae_path)
         pdb_text = pdb_path.read_text(encoding="utf-8")
 
-        # 1. 3D Viewer HTML
+        # 1. 3D Viewer HTML (Self-contained inlined iframe)
         viewer_html = viz.render_3dmol_plddt(pdb_text)
 
         # 2. Metric Cards
@@ -141,6 +176,13 @@ def handle_get_structure(
         else:
             pae_fig = None
 
+        # 4. Static 3D Fallback Figure (Matplotlib C-alpha trace)
+        fallback_fig = viz.plot_static_ca_plddt_fallback(
+            coords=parsed["coords"],
+            plddt_scores=parsed["b_factors"],
+            title=f"Static 3D Fallback: {source_name}",
+        )
+
         state_data = {
             "source": source_name,
             "pdb_path": str(pdb_path),
@@ -159,6 +201,7 @@ def handle_get_structure(
             confident,
             plddt_fig,
             pae_fig,
+            fallback_fig,
             str(pdb_path),
             state_data,
         )
@@ -166,7 +209,7 @@ def handle_get_structure(
     except Exception as exc:
         logger.exception("Error in handle_get_structure: %s", exc)
         err_msg = f"<div style='color: #dc2626; padding: 12px; background: #fee2e2; border-radius: 6px;'><b>Error:</b> {exc}</div>"
-        return err_msg, "--", "--", "--", None, None, None, {}
+        return err_msg, "--", "--", "--", None, None, None, None, {}
 
 
 # -----------------------------------------------------------------------------
@@ -193,23 +236,24 @@ def handle_compare_structures(
     pdb_id: str,
     chain_id: str,
     progress=gr.Progress(track_tqdm=True),
-) -> tuple[str, str, str, str, str, str, Any, str | None]:
+) -> tuple[str, str, str, str, str, str, str, Any, Any, str | None]:
     """Compare the currently loaded predicted structure with an experimental RCSB PDB."""
     if not current_state or "pdb_path" not in current_state:
         err = "<div style='color: #dc2626; padding: 12px; background: #fee2e2; border-radius: 6px;'><b>No prediction loaded:</b> Please retrieve a structure in Tab 2 ('Get Structure') first.</div>"
-        return err, "", "--", "--", "--", "--", None, None
+        return err, "", "--", "--", "--", "--", "--", None, None, None
 
     clean_pdb = (pdb_id or "").strip().upper()
     clean_chain = (chain_id or "A").strip()
 
     if len(clean_pdb) != 4 or not clean_pdb.isalnum():
         err = "<div style='color: #dc2626; padding: 12px; background: #fee2e2; border-radius: 6px;'><b>Invalid PDB ID:</b> Please enter a 4-character code (e.g. '1UBQ').</div>"
-        return err, "", "--", "--", "--", "--", None, None
+        return err, "", "--", "--", "--", "--", "--", None, None, None
 
     try:
         progress(0.2, desc=f"Downloading experimental PDB {clean_pdb}...")
         exp_pdb_path = fetch.fetch_rcsb_pdb(clean_pdb)
         pred_pdb_path = Path(current_state["pdb_path"])
+        exp_data = parse.parse_pdb(exp_pdb_path, chain_id=clean_chain)
 
         progress(0.5, desc="Aligning sequences and superposing 3D structures...")
         out_superposed = Path(DATA_DIR / "structures" / f"superposed_{clean_pdb}.pdb")
@@ -243,6 +287,15 @@ def handle_compare_structures(
             bg_color = "#fee2e2"
             badge_text = "DIFFERENT FOLD"
 
+        cov_warning_html = ""
+        if eval_res.get("coverage_warning"):
+            cov_warning_html = (
+                f'<div style="margin-top: 8px; padding: 8px 12px; background: #fffbeb; '
+                f'border: 1px solid #f59e0b; border-radius: 6px; color: #92400e; font-size: 13px;">'
+                f'<b>⚠️ Coverage Alert:</b> Experimental structure coverage is {eval_res["coverage"]*100:.1f}% '
+                f'(<80%). Evaluation metrics reflect only the aligned region.</div>'
+            )
+
         verdict_html = f"""
         <div style="background-color: {bg_color}; border: 1px solid {badge_color}; border-radius: 8px; padding: 14px 18px; margin-top: 10px;">
             <div style="font-weight: 700; color: {badge_color}; font-size: 15px; margin-bottom: 4px;">VERDICT: {badge_text}</div>
@@ -250,6 +303,7 @@ def handle_compare_structures(
             <div style="font-size: 12px; color: #666; margin-top: 6px;">
                 Aligned {eval_res['matched_residues_count']} C-alpha residues against experimental chain {clean_chain} (total exp length: {eval_res['exp_length']} residues).
             </div>
+            {cov_warning_html}
         </div>
         """
 
@@ -257,10 +311,17 @@ def handle_compare_structures(
         rmsd_card = f"{eval_res['rmsd']:.2f} Å"
         gdt_card = f"{eval_res['gdt_ts_approx']:.1f}%"
         plddt_card = f"{current_state.get('mean_plddt', 0.0):.1f}"
+        coverage_card = f"{eval_res.get('coverage', 1.0)*100:.1f}% ({eval_res['matched_residues_count']}/{eval_res['exp_length']} res)"
 
         error_plot = viz.plot_per_residue_error(
             residue_details=eval_res["matched_residues"],
             protein_name=f"Prediction vs {clean_pdb}:{clean_chain}",
+        )
+
+        fallback_sup_fig = viz.plot_static_superposition_fallback(
+            pred_coords=eval_res["superposed_pred_coords"],
+            exp_coords=exp_data["coords"],
+            title=f"Static 3D Overlay: Prediction vs {clean_pdb}:{clean_chain}",
         )
 
         progress(1.0, desc="Comparison complete!")
@@ -271,14 +332,16 @@ def handle_compare_structures(
             rmsd_card,
             gdt_card,
             plddt_card,
+            coverage_card,
             error_plot,
+            fallback_sup_fig,
             str(out_superposed),
         )
 
     except Exception as exc:
         logger.exception("Error comparing structures: %s", exc)
         err = f"<div style='color: #dc2626; padding: 12px; background: #fee2e2; border-radius: 6px;'><b>Comparison failed:</b> {exc}</div>"
-        return err, "", "--", "--", "--", "--", None, None
+        return err, "", "--", "--", "--", "--", "--", None, None, None
 
 
 # -----------------------------------------------------------------------------
@@ -388,22 +451,36 @@ def handle_custom_experiment(
     clean_seq = (raw_sequence or "").strip()
 
     try:
+        trunc_clean = (truncation or "").strip()
+        range_tuple = parse.parse_residue_range(trunc_clean) if trunc_clean else None
+
         if clean_seq:
-            wt_seq = predict.validate_sequence(clean_seq)
+            if range_tuple:
+                s_r, e_r = range_tuple
+                raw_wt = clean_seq[s_r - 1 : e_r]
+            else:
+                raw_wt = clean_seq
             exp_name = clean_unp if clean_unp else "custom_wt"
         elif clean_unp:
             progress(0.1, desc=f"Fetching wild-type sequence for {clean_unp}...")
-            _, wt_seq = fetch.fetch_uniprot_sequence(clean_unp)
-            wt_seq = predict.validate_sequence(wt_seq)
-            exp_name = clean_unp
+            _, full_seq = fetch.fetch_uniprot_sequence(clean_unp)
+            if range_tuple:
+                s_r, e_r = range_tuple
+                raw_wt = full_seq[s_r - 1 : e_r]
+                exp_name = f"{clean_unp}_{s_r}_{e_r}"
+            else:
+                raw_wt = full_seq
+                exp_name = clean_unp
         else:
             raise ValueError("Please provide a UniProt ID or paste a wild-type sequence.")
 
-        progress(0.2, desc="Applying point mutation / truncation...")
+        wt_seq = predict.validate_sequence(raw_wt)
+
+        progress(0.2, desc="Applying point mutation...")
         mut_seq, change_desc = predict.apply_mutation_and_truncation(
             sequence=wt_seq,
             mutation=mutation,
-            truncation=truncation,
+            truncation=None,  # Already applied above
         )
 
         progress(0.4, desc="Predicting wild-type structure...")
@@ -468,6 +545,7 @@ def handle_custom_experiment(
 
 def build_app() -> gr.Blocks:
     """Build the complete Gradio Blocks application."""
+    logger.info("Initializing Gradio app (Gradio %s)...", gr.__version__)
     theme = gr.themes.Soft(
         primary_hue="blue",
         secondary_hue="amber",
@@ -570,6 +648,13 @@ def build_app() -> gr.Blocks:
                             info="Enter the alphanumeric UniProt ID.",
                         )
 
+                        residue_range_input = gr.Textbox(
+                            label="Residue Range (optional)",
+                            placeholder="e.g. 1-76 for Ubiquitin domain",
+                            value="1-76",
+                            info="Slice to a specific domain (1-based, start-end) before prediction or DB fetch.",
+                        )
+
                         sequence_input = gr.Textbox(
                             label="Paste Amino Acid Sequence (Optional for Live Prediction)",
                             placeholder="Paste 1-letter FASTA sequence (20 to 400 amino acids)...",
@@ -581,10 +666,10 @@ def build_app() -> gr.Blocks:
 
                         gr.Markdown("#### Quick Sample Proteins:")
                         with gr.Row():
-                            btn_ex_ubq = gr.Button("Ubiquitin (P0CG48)", size="sm")
+                            btn_ex_ubq = gr.Button("Ubiquitin (P0CG48: 1-76)", size="sm")
                             btn_ex_lyz = gr.Button("Lysozyme (P00698)", size="sm")
                             btn_ex_mth = gr.Button("MTH1 (P36639)", size="sm")
-                            btn_ex_rbd = gr.Button("Spike RBD (P0DTC2)", size="sm")
+                            btn_ex_rbd = gr.Button("Spike RBD (P0DTC2: 333-526)", size="sm")
 
                         pdb_download_file = gr.File(label="Download Predicted PDB File", interactive=False)
 
@@ -596,6 +681,9 @@ def build_app() -> gr.Blocks:
                             card_high_acc = gr.Textbox(label="Residues > 90 pLDDT", value="--", interactive=False)
                             card_confident = gr.Textbox(label="Residues > 70 pLDDT", value="--", interactive=False)
 
+                        with gr.Accordion("Static 3D Fallback View (pLDDT Colored C-alpha Trace)", open=False):
+                            plot_fallback_get = gr.Plot()
+
                 with gr.Row():
                     with gr.Column():
                         plot_plddt_output = gr.Plot(label="Per-Residue pLDDT Confidence Profile")
@@ -603,15 +691,15 @@ def build_app() -> gr.Blocks:
                         plot_pae_output = gr.Plot(label="Predicted Aligned Error (PAE) Matrix")
 
                 # Sample quick click actions
-                btn_ex_ubq.click(lambda: ("P0CG48", ""), outputs=[uniprot_input, sequence_input])
-                btn_ex_lyz.click(lambda: ("P00698", ""), outputs=[uniprot_input, sequence_input])
-                btn_ex_mth.click(lambda: ("P36639", ""), outputs=[uniprot_input, sequence_input])
-                btn_ex_rbd.click(lambda: ("P0DTC2", ""), outputs=[uniprot_input, sequence_input])
+                btn_ex_ubq.click(lambda: ("P0CG48", "1-76", ""), outputs=[uniprot_input, residue_range_input, sequence_input])
+                btn_ex_lyz.click(lambda: ("P00698", "19-147", ""), outputs=[uniprot_input, residue_range_input, sequence_input])
+                btn_ex_mth.click(lambda: ("P36639", "", ""), outputs=[uniprot_input, residue_range_input, sequence_input])
+                btn_ex_rbd.click(lambda: ("P0DTC2", "333-526", ""), outputs=[uniprot_input, residue_range_input, sequence_input])
 
                 # Get Structure submit action
                 btn_get_struct.click(
                     fn=handle_get_structure,
-                    inputs=[method_choice, uniprot_input, sequence_input],
+                    inputs=[method_choice, uniprot_input, sequence_input, residue_range_input],
                     outputs=[
                         viewer_3d_output,
                         card_mean_plddt,
@@ -619,6 +707,7 @@ def build_app() -> gr.Blocks:
                         card_confident,
                         plot_plddt_output,
                         plot_pae_output,
+                        plot_fallback_get,
                         pdb_download_file,
                         current_structure_state,
                     ],
@@ -667,6 +756,10 @@ def build_app() -> gr.Blocks:
                             card_rmsd = gr.Textbox(label="RMSD (Ångströms)", value="--", interactive=False)
                             card_gdt = gr.Textbox(label="Approx. GDT-TS", value="--", interactive=False)
                             card_comp_plddt = gr.Textbox(label="Model Mean pLDDT", value="--", interactive=False)
+                            card_coverage = gr.Textbox(label="Coverage (Aligned / Exp)", value="--", interactive=False)
+
+                        with gr.Accordion("Static 3D Overlay Fallback", open=False):
+                            plot_fallback_comp = gr.Plot()
 
                         plot_error_output = gr.Plot(label="Per-Residue Distance Deviation vs Experiment (Å)")
 
@@ -692,7 +785,9 @@ def build_app() -> gr.Blocks:
                         card_rmsd,
                         card_gdt,
                         card_comp_plddt,
+                        card_coverage,
                         plot_error_output,
+                        plot_fallback_comp,
                         superposed_download_file,
                     ],
                 )
@@ -800,8 +895,10 @@ def build_app() -> gr.Blocks:
                             info="Format: <OriginalAA><1-based Position><NewAA>",
                         )
                         mut_trunc_input = gr.Textbox(
-                            label="Optional Truncation (Format: Start-End)",
-                            placeholder="e.g. 1-60",
+                            label="Residue Range / Truncation (Format: Start-End)",
+                            value="1-76",
+                            placeholder="e.g. 1-76 for Ubiquitin domain",
+                            info="Select a specific sequence domain before applying point mutation.",
                         )
 
                         btn_run_mut = gr.Button("🧬 Run In Silico Experiment", variant="primary")

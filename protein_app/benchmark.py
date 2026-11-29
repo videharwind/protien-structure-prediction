@@ -44,7 +44,11 @@ from protein_app.config import (
 )
 from protein_app.evaluate import evaluate_prediction
 from protein_app.fetch import fetch_alphafold_db, fetch_rcsb_pdb
-from protein_app.parse import parse_structure_and_confidence
+from protein_app.parse import (
+    parse_structure_and_confidence,
+    slice_pae_by_residue_range,
+    slice_pdb_by_residue_range,
+)
 from protein_app.validate_targets import load_targets
 
 logger = logging.getLogger("protein_app.benchmark")
@@ -222,8 +226,24 @@ def run_benchmark(
 
         # 2. Fetch AlphaFold DB model
         afdb_data = fetch_alphafold_db(uniprot_id)
-        pred_pdb = afdb_data["pdb_path"]
-        pae_path = afdb_data["pae_path"]
+        raw_pred_pdb = afdb_data["pdb_path"]
+        raw_pae_path = afdb_data["pae_path"]
+
+        # Apply domain range slicing if specified
+        u_range = target.get("uniprot_range", "").strip()
+        if u_range:
+            parts = [int(p.strip()) for p in u_range.split("-")]
+            start_r, end_r = parts[0], parts[1]
+            sliced_pdb = DATA_DIR / "structures" / f"afdb_{uniprot_id}_{start_r}_{end_r}.pdb"
+            pred_pdb = slice_pdb_by_residue_range(raw_pred_pdb, start_r, end_r, sliced_pdb)
+            if raw_pae_path and Path(raw_pae_path).exists():
+                sliced_pae = DATA_DIR / "structures" / f"afdb_{uniprot_id}_{start_r}_{end_r}_pae.json"
+                pae_path = slice_pae_by_residue_range(raw_pae_path, start_r, end_r, sliced_pae)
+            else:
+                pae_path = None
+        else:
+            pred_pdb = raw_pred_pdb
+            pae_path = raw_pae_path
 
         # Parse confidence
         conf_data = parse_structure_and_confidence(pred_pdb, pae_path=pae_path)
@@ -246,11 +266,13 @@ def run_benchmark(
                 "chain": chain,
                 "name": name,
                 "length": target["length"],
+                "uniprot_range": u_range,
                 "pdb_release_date": target["pdb_release_date"],
                 "possibly_in_training_set": target["possibly_in_training_set"],
                 "tm_score": eval_res["tm_score"],
                 "rmsd": eval_res["rmsd"],
                 "gdt_ts_approx": eval_res["gdt_ts_approx"],
+                "coverage": eval_res.get("coverage", 1.0),
                 "mean_plddt": mean_plddt,
                 "fraction_above_90": frac_90,
                 "fraction_above_70": frac_70,

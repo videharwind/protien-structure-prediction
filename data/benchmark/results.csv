@@ -1,11 +1,11 @@
-uniprot_id,pdb_id,chain,name,length,pdb_release_date,possibly_in_training_set,tm_score,rmsd,gdt_ts_approx,mean_plddt,fraction_above_90,fraction_above_70,matched_residues,verdict
-P0CG48,1UBQ,A,Ubiquitin,76,1987-04-16,True,0.9547,0.921,96.38,88.65,0.5708,0.9547,76,Very accurate model (near-experimental resolution; correct fold and backbone)
-P00698,1LYZ,A,Lysozyme C,129,1977-04-12,True,0.9843,0.539,99.03,93.89,0.8844,0.8912,129,Very accurate model (near-experimental resolution; correct fold and backbone)
-P42212,1EMA,A,Green fluorescent protein,221,1996-11-08,True,0.9919,0.336,99.43,96.64,0.9328,0.9874,220,Very accurate model (near-experimental resolution; correct fold and backbone)
-P02185,1MBN,A,Myoglobin,153,1976-05-19,True,0.9804,0.705,97.71,97.48,0.974,1.0,153,Very accurate model (near-experimental resolution; correct fold and backbone)
-P32081,1CSP,A,Cold shock protein B,67,1995-05-12,True,0.9345,0.969,95.9,94.51,0.8358,1.0,67,Very accurate model (near-experimental resolution; correct fold and backbone)
-P0AA25,2TRX,A,Thioredoxin 1,108,1991-10-15,True,0.9849,0.519,99.07,95.16,0.945,0.9817,108,Very accurate model (near-experimental resolution; correct fold and backbone)
-P61823,7RSA,A,Ribonuclease A,124,1988-10-09,True,0.9937,0.331,99.6,94.04,0.82,0.94,124,Very accurate model (near-experimental resolution; correct fold and backbone)
-P0DTC2,7BWJ,E,SARS-CoV-2 Spike RBD,194,2020-06-03,False,0.8585,2.739,76.8,67.14,0.0668,0.5593,194,"Correct overall fold (same general topology, minor deviations in loops or domains)"
-P0DTC9,7C22,A,SARS-CoV-2 Nucleocapsid CTD,109,2020-05-20,False,0.9586,0.817,95.41,67.37,0.3413,0.5752,109,Very accurate model (near-experimental resolution; correct fold and backbone)
-P36639,8A0T,A,Human MTH1 (NUDT1),154,2023-09-13,False,0.9913,0.439,99.35,97.17,0.9808,0.9872,154,Very accurate model (near-experimental resolution; correct fold and backbone)
+uniprot_id,pdb_id,chain,name,length,uniprot_range,pdb_release_date,possibly_in_training_set,tm_score,rmsd,gdt_ts_approx,coverage,mean_plddt,fraction_above_90,fraction_above_70,matched_residues,verdict
+P0CG48,1UBQ,A,Ubiquitin,76,1-76,1987-04-16,True,0.9547,0.921,96.38,1.0,89.83,0.6842,0.9605,76,Very accurate model (near-experimental resolution; correct fold and backbone)
+P00698,1LYZ,A,Lysozyme C,129,19-147,1977-04-12,True,0.9843,0.539,99.03,1.0,98.22,1.0,1.0,129,Very accurate model (near-experimental resolution; correct fold and backbone)
+P42212,1EMA,A,Green fluorescent protein,221,,1996-11-08,True,0.9919,0.336,99.43,0.9955,96.64,0.9328,0.9874,220,Very accurate model (near-experimental resolution; correct fold and backbone)
+P02185,1MBN,A,Myoglobin,153,,1976-05-19,True,0.9804,0.705,97.71,1.0,97.48,0.974,1.0,153,Very accurate model (near-experimental resolution; correct fold and backbone)
+P32081,1CSP,A,Cold shock protein B,67,,1995-05-12,True,0.9345,0.969,95.9,1.0,94.51,0.8358,1.0,67,Very accurate model (near-experimental resolution; correct fold and backbone)
+P0AA25,2TRX,A,Thioredoxin 1,108,,1991-10-15,True,0.9849,0.519,99.07,1.0,95.16,0.945,0.9817,108,Very accurate model (near-experimental resolution; correct fold and backbone)
+P61823,7RSA,A,Ribonuclease A,124,27-150,1988-10-09,True,0.9937,0.331,99.6,1.0,98.3,0.9919,1.0,124,Very accurate model (near-experimental resolution; correct fold and backbone)
+P0DTC2,7BWJ,E,SARS-CoV-2 Spike RBD,194,333-526,2020-06-03,False,0.8585,2.739,76.8,1.0,77.65,0.0825,0.7371,194,"Correct overall fold (same general topology, minor deviations in loops or domains)"
+P0DTC9,7C22,A,SARS-CoV-2 Nucleocapsid CTD,109,257-364,2020-05-20,False,0.9502,0.813,94.72,0.9908,89.79,0.6389,0.9907,108,Very accurate model (near-experimental resolution; correct fold and backbone)
+P36639,8A0T,A,Human MTH1 (NUDT1),154,,2023-09-13,False,0.9913,0.439,99.35,1.0,97.17,0.9808,0.9872,154,Very accurate model (near-experimental resolution; correct fold and backbone)

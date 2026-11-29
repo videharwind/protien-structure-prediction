@@ -20,7 +20,7 @@ from protein_app import app, config
 
 
 def test_handle_get_structure_db():
-    """Verify Tab 2 handler retrieves real Ubiquitin structure from cache."""
+    """Verify Tab 2 handler retrieves real Ubiquitin structure from cache with domain range."""
     (
         viewer_html,
         mean_plddt,
@@ -28,20 +28,23 @@ def test_handle_get_structure_db():
         confident,
         plddt_fig,
         pae_fig,
+        fallback_fig,
         pdb_path,
         state_data,
     ) = app.handle_get_structure(
         method="Fetch from AlphaFold DB (instant, no GPU)",
         uniprot_id="P0CG48",
         sequence_input="",
+        residue_range="1-76",
     )
 
-    assert "<div" in viewer_html and "3Dmol" in viewer_html
-    assert "88." in mean_plddt or float(mean_plddt.split()[0]) > 80.0
+    assert "<iframe" in viewer_html and "3Dmol" in viewer_html
+    assert float(mean_plddt.split()[0]) > 80.0
     assert "%" in high_acc
     assert "%" in confident
     assert plddt_fig is not None
     assert pae_fig is not None
+    assert fallback_fig is not None
     assert pdb_path is not None
     assert state_data["uniprot_id"] == "P0CG48"
 
@@ -74,7 +77,9 @@ def test_handle_compare_structures():
         rmsd_card,
         gdt_card,
         plddt_card,
+        coverage_card,
         error_plot,
+        fallback_sup_fig,
         superposed_path,
     ) = app.handle_compare_structures(
         current_state=state,
@@ -82,12 +87,14 @@ def test_handle_compare_structures():
         chain_id="A",
     )
 
-    assert "3D Structural Overlay" in viewer_html
+    assert "<iframe" in viewer_html and "3D Structural Overlay" in viewer_html
     assert "VERY ACCURATE" in verdict_html
     assert float(tm_card) >= 0.90
     assert float(rmsd_card.split()[0]) < 1.5
     assert float(gdt_card.replace("%", "")) > 85.0
+    assert "%" in coverage_card
     assert error_plot is not None
+    assert fallback_sup_fig is not None
     assert superposed_path is not None
 
 
@@ -133,7 +140,7 @@ def test_handle_custom_experiment_stub(monkeypatch):
         truncation="",
     )
 
-    assert "<div" in viewer_html
+    assert "<iframe" in viewer_html
     assert float(tm_card) > 0.0
     assert "L8P" in summary_text
     assert error_plot is not None

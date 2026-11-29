@@ -11,10 +11,10 @@
       0.5958,
       0.9821
     ],
-    "mean_tm_score": 0.9633,
-    "mean_gdt_ts": 95.87,
+    "mean_tm_score": 0.9624,
+    "mean_gdt_ts": 95.8,
     "mean_rmsd": 0.831,
-    "mean_plddt": 89.2
+    "mean_plddt": 93.47
   },
   "in_training_set": {
     "n_proteins": 7,
@@ -31,7 +31,7 @@
     "mean_tm_score": 0.9749,
     "mean_gdt_ts": 98.16,
     "mean_rmsd": 0.617,
-    "mean_plddt": 94.34
+    "mean_plddt": 95.73
   },
   "novel_post_cutoff": {
     "n_proteins": 3,
@@ -45,9 +45,9 @@
       0.2077,
       0.9385
     ],
-    "mean_tm_score": 0.9361,
-    "mean_gdt_ts": 90.52,
-    "mean_rmsd": 1.332,
-    "mean_plddt": 77.23
+    "mean_tm_score": 0.9333,
+    "mean_gdt_ts": 90.29,
+    "mean_rmsd": 1.33,
+    "mean_plddt": 88.2
   }
 }

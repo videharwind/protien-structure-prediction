@@ -241,3 +241,110 @@ def parse_structure_and_confidence(
         **plddt_stats,
         "pae_matrix": pae_mat,
     }
+
+
+def parse_residue_range(range_str: str | None) -> tuple[int, int] | None:
+    """Parse a 1-based residue range string like '1-76' or ' 19 - 147 ' into (start, end).
+
+    Returns None if range_str is empty or None. Raises ValueError if invalid.
+    """
+    if not range_str or not range_str.strip():
+        return None
+    clean = range_str.strip()
+    parts = clean.split("-")
+    if len(parts) != 2:
+        raise ValueError(
+            f"Invalid residue range '{range_str}'. Expected format '<start>-<end>', e.g., '1-76'."
+        )
+    try:
+        start = int(parts[0].strip())
+        end = int(parts[1].strip())
+    except ValueError:
+        raise ValueError(
+            f"Invalid numbers in residue range '{range_str}'. Start and end must be integers."
+        )
+    if start < 1:
+        raise ValueError(f"Residue range start ({start}) must be >= 1 (1-based indexing).")
+    if end < start:
+        raise ValueError(f"Residue range end ({end}) cannot be less than start ({start}).")
+    return start, end
+
+
+def slice_pdb_by_residue_range(
+    pdb_path: Path,
+    start_res: int,
+    end_res: int,
+    output_path: Path,
+    renumber: bool = False,
+) -> Path:
+    """Slice a PDB file to retain only residues within [start_res, end_res] (1-based)."""
+    path = Path(pdb_path)
+    out_p = Path(output_path)
+    out_p.parent.mkdir(parents=True, exist_ok=True)
+
+    lines = path.read_text(encoding="utf-8").splitlines()
+    out_lines = []
+    found_count = 0
+
+    for line in lines:
+        if line.startswith("ATOM  ") or line.startswith("HETATM"):
+            try:
+                res_num = int(line[22:26].strip())
+            except ValueError:
+                continue
+            if start_res <= res_num <= end_res:
+                if renumber:
+                    new_num = res_num - start_res + 1
+                    new_line = line[:22] + f"{new_num:4d}" + line[26:]
+                    out_lines.append(new_line)
+                else:
+                    out_lines.append(line)
+                if line.startswith("ATOM  ") and line[12:16].strip() == "CA":
+                    found_count += 1
+        elif line.startswith("TER   ") or line.startswith("END"):
+            out_lines.append(line)
+
+    out_lines.append("END")
+    out_p.write_text("\n".join(out_lines) + "\n", encoding="utf-8")
+    logger.info(
+        "Sliced PDB %s to residues %d-%d: %d CA atoms -> %s",
+        path.name,
+        start_res,
+        end_res,
+        found_count,
+        out_p.name,
+    )
+    return out_p
+
+
+def slice_pae_by_residue_range(
+    pae_path: Path,
+    start_res: int,
+    end_res: int,
+    output_path: Path,
+) -> Path:
+    """Slice a PAE JSON file to retain only residues within [start_res, end_res]."""
+    in_p = Path(pae_path)
+    out_p = Path(output_path)
+    out_p.parent.mkdir(parents=True, exist_ok=True)
+
+    raw = json.loads(in_p.read_text(encoding="utf-8"))
+    mat = parse_pae_matrix(in_p)
+
+    s_idx = max(0, start_res - 1)
+    e_idx = min(mat.shape[0], end_res)
+    sliced_mat = mat[s_idx:e_idx, s_idx:e_idx]
+
+    if isinstance(raw, list) and len(raw) > 0 and "predicted_aligned_error" in raw[0]:
+        out_payload = [{
+            "max_predicted_aligned_error": raw[0].get("max_predicted_aligned_error", 31.75),
+            "predicted_aligned_error": sliced_mat.tolist(),
+        }]
+    else:
+        out_payload = {
+            "max_predicted_aligned_error": raw.get("max_predicted_aligned_error", 31.75) if isinstance(raw, dict) else 31.75,
+            "predicted_aligned_error": sliced_mat.tolist(),
+        }
+
+    out_p.write_text(json.dumps(out_payload), encoding="utf-8")
+    return out_p

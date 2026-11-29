@@ -104,14 +104,14 @@ def test_build_colabfold_command(tmp_path):
         out_dir=out,
         num_models=1,
         num_recycles=3,
-        msa_mode="MMseqs2",
+        msa_mode="mmseqs2_uniref_env",
     )
     assert cmd[0] == "colabfold_batch"
     assert str(fasta) in cmd
     assert str(out) in cmd
     assert "--num-models" in cmd and cmd[cmd.index("--num-models") + 1] == "1"
     assert "--num-recycle" in cmd and cmd[cmd.index("--num-recycle") + 1] == "3"
-    assert "--msa-mode" in cmd and cmd[cmd.index("--msa-mode") + 1] == "MMseqs2"
+    assert "--msa-mode" in cmd and cmd[cmd.index("--msa-mode") + 1] == "mmseqs2_uniref_env"
 
 
 def test_stub_predictor_execution(tmp_path, monkeypatch):

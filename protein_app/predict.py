@@ -36,6 +36,7 @@ from typing import Any
 import numpy as np
 from Bio.SeqUtils import seq3
 
+from protein_app.colabfold_io import find_colabfold_outputs, format_colabfold_error
 from protein_app.config import (
     MAX_SEQUENCE_LENGTH,
     MIN_SEQUENCE_LENGTH,
@@ -194,14 +195,35 @@ def compute_prediction_cache_key(
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
+VALID_MSA_MODES = {
+    "mmseqs2_uniref_env",
+    "mmseqs2_uniref_env_envpair",
+    "mmseqs2_uniref",
+    "single_sequence",
+}
+
+
 def build_colabfold_command(
     fasta_path: Path,
     out_dir: Path,
     num_models: int = 1,
     num_recycles: int = 3,
-    msa_mode: str = "MMseqs2",
+    msa_mode: str = "mmseqs2_uniref_env",
 ) -> list[str]:
-    """Construct the command-line argument list for colabfold_batch."""
+    """Construct the command-line argument list for colabfold_batch.
+
+    Audited strictly against colabfold_batch CLI specification.
+    Allowed msa-modes: mmseqs2_uniref_env, mmseqs2_uniref_env_envpair, mmseqs2_uniref, single_sequence.
+    """
+    if msa_mode not in VALID_MSA_MODES:
+        raise ValueError(
+            f"Invalid msa_mode '{msa_mode}'. Allowed choices: {sorted(VALID_MSA_MODES)}"
+        )
+    if num_models < 1 or num_models > 5:
+        raise ValueError(f"num_models must be between 1 and 5 (got {num_models})")
+    if num_recycles < 1:
+        raise ValueError(f"num_recycles must be >= 1 (got {num_recycles})")
+
     return [
         "colabfold_batch",
         str(fasta_path),
@@ -389,24 +411,18 @@ def predict_structure(
     )
 
     if proc.returncode != 0:
-        raise RuntimeError(
-            f"ColabFold execution failed (code {proc.returncode}):\n{proc.stderr}"
-        )
+        error_msg = format_colabfold_error(proc.returncode, proc.stdout, proc.stderr)
+        logger.error(error_msg)
+        raise RuntimeError(error_msg)
 
-    # Locate output files
-    output_pdbs = sorted(list(base_dir.glob("*rank_001*.pdb"))) or sorted(list(base_dir.glob("*.pdb")))
-    output_scores = sorted(list(base_dir.glob("*scores*.json"))) or sorted(list(base_dir.glob("*.json")))
-
-    if not output_pdbs:
-        raise FileNotFoundError(
-            f"ColabFold completed but no .pdb structure files were found in {base_dir}."
-        )
+    # Locate output files with tolerant discovery
+    output_pdb, output_scores = find_colabfold_outputs(base_dir, jobname=name)
 
     return {
         "name": name,
         "sequence": clean_seq,
         "cache_key": cache_key,
-        "pdb_path": output_pdbs[0],
-        "scores_path": output_scores[0] if output_scores else None,
+        "pdb_path": output_pdb,
+        "scores_path": output_scores,
         "is_stub": False,
     }

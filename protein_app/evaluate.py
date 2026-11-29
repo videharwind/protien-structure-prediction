@@ -225,6 +225,15 @@ def evaluate_structures(
     distances = np.linalg.norm(diffs, axis=1)
 
     exp_total_length = len(exp_seq)
+    matched_count = len(matched_pairs)
+    coverage = round(matched_count / exp_total_length, 4) if exp_total_length > 0 else 0.0
+    coverage_warning = (coverage < 0.80)
+    coverage_message = (
+        f"Coverage: {coverage*100:.1f}% ({matched_count}/{exp_total_length} experimental residues aligned)."
+    )
+    if coverage_warning:
+        coverage_message += " ⚠️ Warning: Coverage is below 80%. Metrics reflect only the aligned region."
+
     tm_score = compute_tm_score_custom(distances, norm_length=exp_total_length)
     rmsd = round(float(res.rmsd), 3)
     gdt_ts = compute_gdt_ts_approx(distances, norm_length=exp_total_length)
@@ -254,9 +263,12 @@ def evaluate_structures(
         "rmsd": rmsd,
         "gdt_ts_approx": gdt_ts,
         "verdict": verdict,
-        "matched_residues_count": len(matched_pairs),
+        "matched_residues_count": matched_count,
         "exp_length": exp_total_length,
         "pred_length": len(pred_seq),
+        "coverage": coverage,
+        "coverage_warning": coverage_warning,
+        "coverage_message": coverage_message,
         "per_residue_distances": [round(float(d), 3) for d in distances],
         "matched_residues": residue_details,
         "rotation_matrix": u_mat,

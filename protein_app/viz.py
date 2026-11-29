@@ -12,16 +12,57 @@ Renders:
 
 from __future__ import annotations
 
+import html
 import logging
+from pathlib import Path
 from typing import Any
 
+import matplotlib
+matplotlib.use("Agg")  # Non-interactive backend for headless web rendering
+import matplotlib.pyplot as plt
+from mpl_toolkits.mplot3d import Axes3D
 import numpy as np
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import py3Dmol
 
+from protein_app.config import DATA_DIR, DATA_SEED_DIR
+
 logger = logging.getLogger("protein_app.viz")
+
+# Cached 3Dmol javascript string
+_INLINED_3DMOL_JS: str | None = None
+
+
+def get_inlined_3dmol_js() -> str:
+    """Retrieve self-contained 3Dmol-min.js content to inline in viewer iframes.
+
+    Avoids any external CDN network requests, preventing '3Dmol.js failed to load'
+    browser errors caused by network blocks or Content Security Policies.
+    """
+    global _INLINED_3DMOL_JS
+    if _INLINED_3DMOL_JS is not None:
+        return _INLINED_3DMOL_JS
+
+    search_paths = [
+        Path(__file__).resolve().parent / "assets" / "3Dmol-min.js",
+        DATA_DIR / "assets" / "3Dmol-min.js",
+        DATA_SEED_DIR / "assets" / "3Dmol-min.js",
+    ]
+
+    for p in search_paths:
+        if p.exists() and p.stat().st_size > 10000:
+            try:
+                _INLINED_3DMOL_JS = p.read_text(encoding="utf-8")
+                logger.info("Loaded inlined 3Dmol.js from %s (%d bytes)", p, len(_INLINED_3DMOL_JS))
+                return _INLINED_3DMOL_JS
+            except Exception as e:
+                logger.warning("Failed reading 3Dmol.js from %s: %e", p, e)
+
+    logger.warning("Local 3Dmol-min.js not found in assets; falling back to empty inlined script.")
+    _INLINED_3DMOL_JS = ""
+    return _INLINED_3DMOL_JS
 
 # AlphaFold standard color palette
 COLOR_VERY_HIGH = "#0053D6"  # Dark Blue: pLDDT > 90
@@ -32,6 +73,42 @@ COLOR_VERY_LOW = "#FF7D45"   # Orange: pLDDT < 50
 # Superposition color palette
 COLOR_PREDICTION = "#1f77b4"  # Distinct Blue
 COLOR_EXPERIMENT = "#ff7f0e"  # Distinct Orange
+
+
+def _wrap_in_self_contained_iframe(body_content: str, width: int, height: int) -> str:
+    """Wrap 3Dmol viewer content inside an isolated iframe with inlined 3Dmol.js.
+
+    Uses html.escape to safely inject into srcdoc, ensuring the browser executes
+    scripts in a clean context with no external CDN dependency.
+    """
+    inlined_js = get_inlined_3dmol_js()
+    script_tag = (
+        f"<script>\n{inlined_js}\n</script>"
+        if inlined_js
+        else '<script src="https://cdnjs.cloudflare.com/ajax/libs/3Dmol/2.0.4/3Dmol-min.js"></script>'
+    )
+
+    doc = f"""<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    {script_tag}
+    <style>
+        body {{ margin: 0; padding: 4px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: transparent; overflow-x: hidden; }}
+    </style>
+</head>
+<body>
+    {body_content}
+</body>
+</html>"""
+
+    escaped_doc = html.escape(doc, quote=True)
+    iframe_height = height + 75
+    return (
+        f'<iframe style="width: 100%; height: {iframe_height}px; border: 1px solid #e2e8f0; '
+        f'border-radius: 8px; background: #ffffff;" srcdoc="{escaped_doc}"></iframe>'
+    )
 
 
 def render_3dmol_plddt(pdb_text: str, width: int = 600, height: int = 420) -> str:
@@ -83,7 +160,8 @@ def render_3dmol_plddt(pdb_text: str, width: int = 600, height: int = 420) -> st
     </div>
     """
 
-    return f'<div style="width: 100%; max-width: {width}px; margin: 0 auto;">{raw_html}{legend_html}</div>'
+    inner_content = f'<div style="width: 100%; max-width: {width}px; margin: 0 auto;">{raw_html}{legend_html}</div>'
+    return _wrap_in_self_contained_iframe(inner_content, width, height)
 
 
 def render_3dmol_superposition(
@@ -130,7 +208,80 @@ def render_3dmol_superposition(
     </div>
     """
 
-    return f'<div style="width: 100%; max-width: {width}px; margin: 0 auto;">{raw_html}{legend_html}</div>'
+    inner_content = f'<div style="width: 100%; max-width: {width}px; margin: 0 auto;">{raw_html}{legend_html}</div>'
+    return _wrap_in_self_contained_iframe(inner_content, width, height)
+
+
+def plot_static_ca_plddt_fallback(
+    coords: np.ndarray,
+    plddt_scores: np.ndarray | list[float],
+    title: str = "Static 3D Fallback: C-alpha Backbone Trace",
+) -> plt.Figure:
+    """Generate a static 3D Matplotlib figure of C-alpha backbone trace colored by pLDDT.
+
+    Guarantees that a 3D structural representation is always displayed even if
+    WebGL or interactive browser rendering encounters issues.
+    """
+    fig = plt.figure(figsize=(7, 5))
+    ax = fig.add_subplot(111, projection="3d")
+
+    coords = np.asarray(coords, dtype=float)
+    plddt = np.asarray(plddt_scores, dtype=float)
+
+    if len(coords) > 1:
+        ax.plot(coords[:, 0], coords[:, 1], coords[:, 2], color="#888888", alpha=0.6, linewidth=1.2, label="Backbone")
+
+    # Categorize by pLDDT
+    mask_vh = plddt >= 90.0
+    mask_conf = (plddt >= 70.0) & (plddt < 90.0)
+    mask_low = (plddt >= 50.0) & (plddt < 70.0)
+    mask_vl = plddt < 50.0
+
+    if np.any(mask_vh):
+        ax.scatter(coords[mask_vh, 0], coords[mask_vh, 1], coords[mask_vh, 2], c=COLOR_VERY_HIGH, s=35, label=f">90 ({np.sum(mask_vh)})")
+    if np.any(mask_conf):
+        ax.scatter(coords[mask_conf, 0], coords[mask_conf, 1], coords[mask_conf, 2], c=COLOR_CONFIDENT, s=35, label=f"70-90 ({np.sum(mask_conf)})")
+    if np.any(mask_low):
+        ax.scatter(coords[mask_low, 0], coords[mask_low, 1], coords[mask_low, 2], c=COLOR_LOW, s=35, label=f"50-70 ({np.sum(mask_low)})")
+    if np.any(mask_vl):
+        ax.scatter(coords[mask_vl, 0], coords[mask_vl, 1], coords[mask_vl, 2], c=COLOR_VERY_LOW, s=35, label=f"<50 ({np.sum(mask_vl)})")
+
+    ax.set_title(title, fontsize=11, pad=10)
+    ax.legend(loc="upper right", fontsize=8)
+    ax.set_xlabel("X (Å)")
+    ax.set_ylabel("Y (Å)")
+    ax.set_zlabel("Z (Å)")
+    plt.tight_layout()
+    return fig
+
+
+def plot_static_superposition_fallback(
+    pred_coords: np.ndarray,
+    exp_coords: np.ndarray,
+    title: str = "Static 3D Fallback: Superposition Overlay",
+) -> plt.Figure:
+    """Generate a static 3D Matplotlib overlay of prediction vs experimental C-alpha traces."""
+    fig = plt.figure(figsize=(7, 5))
+    ax = fig.add_subplot(111, projection="3d")
+
+    p_c = np.asarray(pred_coords, dtype=float)
+    e_c = np.asarray(exp_coords, dtype=float)
+
+    if len(p_c) > 1:
+        ax.plot(p_c[:, 0], p_c[:, 1], p_c[:, 2], color=COLOR_PREDICTION, alpha=0.8, linewidth=1.8, label="AlphaFold Prediction")
+        ax.scatter(p_c[:, 0], p_c[:, 1], p_c[:, 2], color=COLOR_PREDICTION, s=20)
+
+    if len(e_c) > 1:
+        ax.plot(e_c[:, 0], e_c[:, 1], e_c[:, 2], color=COLOR_EXPERIMENT, alpha=0.8, linewidth=1.8, linestyle="--", label="Experimental PDB")
+        ax.scatter(e_c[:, 0], e_c[:, 1], e_c[:, 2], color=COLOR_EXPERIMENT, s=20)
+
+    ax.set_title(title, fontsize=11, pad=10)
+    ax.legend(loc="upper right", fontsize=8)
+    ax.set_xlabel("X (Å)")
+    ax.set_ylabel("Y (Å)")
+    ax.set_zlabel("Z (Å)")
+    plt.tight_layout()
+    return fig
 
 
 def plot_plddt_per_residue(

@@ -1,131 +1,162 @@
-# Stage 9: Google Colab Manual Verification Guide & Interactive Testing Protocol
+# Stage 9: Google Colab Verification Guide & Interactive Testing Protocol (Post-Fix Remediation)
 
-**Status**: Ready for User Testing  
+**Status**: Ready for Colab Re-run (Remediation Complete)  
 **Date**: 2026-11-29  
+**Platform**: Google Colab (Tesla T4 GPU, Python 3.13) & Local `.venv` (Python 3.11, Windows)
 
 ---
 
-## Overview
+## 1. Executive Summary of Stage 9 Fixes
 
-This guide provides exact, step-by-step instructions for running the complete **Protein Structure Prediction with AlphaFold** coursework project in **Google Colab**. 
+Following the first Colab run on November 29, 2026, all five reported issues were audited, diagnosed to their root causes, fixed in code, and verified with 59 automated unit and contract tests:
 
-The notebook launches an interactive **Gradio web application** with a public link (`https://...gradio.live`) allowing you or your professor to interact with 3D molecular structures, run live predictions on GPU, compare against experimental ground-truth data, and view statistical benchmark analyses.
-
----
-
-## 🚀 Step-by-Step Setup Guide
-
-### Method 1: Upload via Google Drive (Recommended & Fastest)
-
-1. **Locate the Project Package**:
-   - The packaging script has generated a clean zip file in your local workspace:
-     `dist/protein_structure_prediction.zip` (0.55 MB).
-2. **Open Google Drive**:
-   - Go to [Google Drive](https://drive.google.com).
-   - In "My Drive", create a folder named `protein_project`.
-   - Upload `protein_structure_prediction.zip` directly into `protein_project/`.
-3. **Open the Notebook in Colab**:
-   - Go to [Google Colaboratory](https://colab.research.google.com).
-   - Click **Upload** and select `notebook/AlphaFold_Project.ipynb` from your local workspace.
-4. **Enable GPU Hardware Acceleration**:
-   - In the Colab top menu, navigate to:  
-     `Runtime` ➡️ `Change runtime type`
-   - Under **Hardware accelerator**, select **T4 GPU**.
-   - Click **Save**.
-5. **Run the Notebook**:
-   - Navigate to `Runtime` ➡️ `Run all` (or press `Ctrl + F9`).
-   - In **Cell 2**, Colab will prompt: *"Permit this notebook to access your Google Drive files?"* Click **Connect to Google Drive** and authorize.
-   - Cells 3 through 6 will automatically extract your project, install ColabFold, run self-checks, and seed benchmark data.
-   - In **Cell 7**, Gradio will output:
-     ```text
-     Running on local URL:  http://127.0.0.1:7860
-     Running on public URL: https://xxxxxxxxxxxxxxxx.gradio.live
-     ```
-   - Click the public `https://...gradio.live` link to open the full web application in a new browser tab.
+1. **ColabFold CLI Exit Code 2 Fixed**:
+   - Replaced invalid `--msa-mode MMseqs2` with official `mmseqs2_uniref_env` in `protein_app/predict.py`.
+   - Audited every single flag against the exact ColabFold v1.5.5 CLI help text (`tests/fixtures/colabfold_batch_help.txt`).
+   - Created `tests/test_colabfold_contract.py` to prevent any regressions.
+   - Built `protein_app/colabfold_io.py`: discovers outputs via tolerant glob patterns and cleanly formats failures to display the last 20 stderr lines and diagnosis instead of raw usage dumps.
+2. **Notebook Smoke-Test Crash Fixed**:
+   - Replaced object attribute access (`af_res.pdb_path`) with dictionary access (`af_res["pdb_path"]`).
+   - Upgraded ColabFold and JAX GPU checks to execute via `subprocess` checking non-zero exit codes.
+   - Added `tests/test_notebook_execution.py` verifying end-to-end cell execution with mocks.
+3. **3D Viewer & Offline CSS Resilience**:
+   - Bundled `3Dmol-min.js` (481 KB) locally into `protein_app/assets/` and `data_seed/assets/`.
+   - Updated `protein_app/viz.py` to inline the JavaScript library directly into `<iframe srcdoc="...">`, eliminating external CDN dependency.
+   - Added static 2D/3D Matplotlib C-alpha fallback renderers if WebGL fails.
+4. **Dependency Conflicts Resolved**:
+   - Pinned ColabFold to `@v1.5.5` in notebook Cell 4.
+   - Removed artificial downgrades (`fastapi`, `starlette`, `huggingface-hub`) from `requirements-colab.txt`, preserving Colab's Python 3.13 pre-installed environment.
+   - Added `FORCE_REFRESH = True` in Step 3 and `BUILD_INFO` stamping.
+5. **Polyubiquitin Resolution & Domain Range Slicing**:
+   - Audited UniProt `P0CG48` (685-residue polyubiquitin precursor) vs `1UBQ` (76-residue monomer).
+   - Added residue range slicing across `protein_app/parse.py`, `protein_app/app.py` (Tabs 2 & 5), and `protein_app/evaluate.py`.
+   - Added `<80%` coverage warnings to Tab 3.
+   - Re-ran the benchmark suite with explicit UniProt ranges from `config/targets.csv`.
 
 ---
 
-### Method 2: Git Repository (Alternative)
+## 2. Where ColabFold is Used & How It Operates
 
-1. Push your project folder to your GitHub account:
-   ```bash
-   git init
-   git add .
-   git commit -m "Complete AlphaFold coursework project"
-   git remote add origin https://github.com/your-username/protein-structure-prediction.git
-   git push -u origin main
-   ```
-2. Open `notebook/AlphaFold_Project.ipynb` in Colab directly from GitHub (`File` ➡️ `Open notebook` ➡️ `GitHub`).
-3. In **Cell 3**, set `REPO_URL = "https://github.com/your-username/protein-structure-prediction.git"`.
-4. Select **T4 GPU** and click **Run all**.
+To ensure full transparency on how ColabFold operates during the run:
+
+1. **Installation (Notebook Cell 4)**:
+   - Command: `pip install -q --no-warn-conflicts "colabfold[alphafold-minus-jax] @ git+https://github.com/sokrypton/ColabFold.git@v1.5.5"`
+   - Uses Colab's pre-installed JAX and CUDA 12 drivers while pinning ColabFold to `v1.5.5`.
+2. **Help Text Capture (Notebook Cell 5)**:
+   - Executes `colabfold_batch --help > $DATA_DIR/colabfold_help.txt` so runtime CLI options are persisted to Drive for inspection.
+3. **Execution (`protein_app/predict.py`)**:
+   - Executes `colabfold_batch --msa-mode mmseqs2_uniref_env --num-recycle 3 --num-models 1 [input_fasta] [output_dir]`.
+4. **First Run Weight Download (~4 GB)**:
+   - On the very first live prediction, ColabFold automatically downloads the AlphaFold2 neural network weights (~4.1 GB from DeepMind/Google Cloud Storage) into `~/.cache/colabfold/params/`. This step takes 1–3 minutes on Colab network. Subsequent runs reuse the cached weights.
+5. **Error Formatting & Troubleshooting**:
+   - If ColabFold fails, `protein_app/colabfold_io.py` captures stdout/stderr. Instead of dumping usage text, it extracts the last 20 lines of stderr, lists any files found in the output directory, and surfaces a friendly diagnosis (e.g., GPU out of memory, network timeout to MMseqs2 server).
 
 ---
 
-## 🧪 Interactive Testing Checklist for the Web App
+## 3. Real Recomputed Benchmark Numbers (Tab 4)
 
-Once the Gradio application loads, work through this checklist:
+All numbers are derived from actual computation on real experimental structures in `config/targets.csv` and saved in `data/benchmark/summary.json`:
 
-### 1. Tab 1: Overview & Pipeline
-- [ ] Read through the plain-language biology primer:
-  - Understand the difference between a 1D sequence and a 3D functional fold.
-  - Review the roles of AlphaFold's **Evoformer** and **Structure Module**.
-  - Review how **pLDDT** (local residue confidence) and **PAE** (relative domain orientation) are defined.
+| Metric | Overall Benchmark (N=10) | 95% Wilson Confidence Interval | Training Set ($\le$ 2018, N=7) | Novel Post-Cutoff (> 2018, N=3) |
+|---|---|---|---|---|
+| **Success Rate (TM $\ge 0.5$)** | **100.0%** | **72.2% – 100.0%** | 100.0% (64.6% – 100.0%) | 100.0% (43.9% – 100.0%) |
+| **High Accuracy Rate (TM $\ge 0.9$)** | **90.0%** | **59.6% – 98.2%** | 100.0% (64.6% – 100.0%) | 66.7% (20.8% – 93.8%) |
+| **Mean TM-Score** | **0.9624** | — | **0.9749** | **0.9333** |
+| **Mean GDT-TS** | **95.80%** | — | **98.16%** | **90.29%** |
+| **Mean RMSD** | **0.831 Å** | — | **0.617 Å** | **1.330 Å** |
+| **Mean pLDDT** | **93.47** | — | **95.73** | **88.20** |
 
-### 2. Tab 2: Get Structure
-- [ ] **Test Route A (Instant Fetch from AlphaFold DB)**:
-  - Select **"Fetch from AlphaFold DB (instant, no GPU required)"**.
-  - Enter UniProt ID: `P0CG48` (Human Ubiquitin).
+*Note*: The 3 novel post-cutoff targets (`7BWJ`, `7C22`, `8A0T`) demonstrate that AlphaFold generalizes to unseen folds, maintaining a mean TM-score of 0.9333.
+
+---
+
+## 4. Step-by-Step Testing Checklist in Google Colab
+
+Once the Gradio application launches (`https://...gradio.live`):
+
+### Tab 1: Overview & Biology Primer
+- [ ] Read through the pipeline explanation (1D sequence $\to$ MSA $\to$ Evoformer $\to$ Structure Module $\to$ 3D structure).
+- [ ] Verify explanations of confidence metrics: **pLDDT** (local confidence, 0–100) and **PAE** (domain-level position error in Å).
+
+### Tab 2: Get Structure
+- [ ] **Route A: Fetch from AlphaFold DB (Instant, No GPU)**:
+  - Enter UniProt ID: `P0CG48`
+  - Enter Residue Range: `1-76` (extracts the single mature ubiquitin monomer)
   - Click **"Get Structure"**.
-  - **Expected Result**: Within 2 seconds, the interactive 3D viewer displays the protein cartoon colored by pLDDT. The pLDDT profile chart shows residues hovering around 90–98 (very high confidence), and the PAE heatmap displays low error (<5 Å) throughout.
-- [ ] **Test Route B (Live GPU Prediction via ColabFold)**:
-  - Select **"Predict with AlphaFold (Colab GPU)"**.
-  - You can either keep UniProt ID `P0CG48` or paste a small test peptide sequence (e.g., Trp-cage mini-protein, 20 residues: `NLYIQWLKDGGPSSGRPPPS`).
+  - **Verify**: The 3D viewer renders the 76-residue ubiquitin fold colored by pLDDT. The pLDDT plot shows high confidence (>90 across all residues). The PAE plot displays low error (<5 Å).
+- [ ] **Route B: Predict with AlphaFold (Live Colab GPU)**:
+  - Switch radio button to **"Predict with AlphaFold (Colab GPU)"**.
+  - Enter single ubiquitin sequence (76 residues):
+    ```text
+    MQIFVKTLTGKTITLEVEPSDTIENVKAKIQDKEGIPPDQQRLIFAGKQLEDGRTLSDYNIQKESTLHLVLRLRGG
+    ```
+    *(Alternatively, enter Trp-cage 20-mer: `NLYIQWLKDGGPSSGRPPPS` for a super-fast ~1 min run).*
   - Click **"Get Structure"**.
-  - **Expected Result**: ColabFold runs MMseqs2 multiple sequence alignment search, executes model recycling on the GPU, and outputs the predicted 3D structure and confidence scores.
+  - **Verify**: ColabFold executes. Model runs on T4 GPU. 3D structure and pLDDT plot render upon completion.
 
-### 3. Tab 3: Compare with Real Structure
-- [ ] **Structural Alignment & Ground-Truth Verification**:
-  - Keep the active structure in session (`P0CG48`).
-  - Click **"Suggest Experimental Structures from PDB"**. The dropdown will show known PDB matches (including `1UBQ`).
-  - In the **PDB ID** box, enter `1UBQ` and Chain `A`.
+### Tab 3: Compare with Real Structure
+- [ ] **Structural Alignment against Ground Truth**:
+  - Load predicted/fetched structure of ubiquitin (`P0CG48`, range `1-76`).
+  - Enter PDB ID: `1UBQ`, Chain: `A`.
   - Click **"Compare Structures"**.
-  - **Expected Result**:
-    - Dual 3D superposition renders the AlphaFold model in blue and the experimental crystal structure in orange.
-    - Metric cards display real computed values:
-      - **TM-Score**: `~0.99` (Values above 0.5 confirm the same fold; above 0.9 indicates high-accuracy backbone match).
-      - **RMSD**: `~0.46 Å` (Under 2.0 Å indicates atomic-level agreement).
-      - **GDT-TS**: `~100.0%`.
-      - **Mean pLDDT**: `~94.8`.
-    - Structural Verdict Badge displays: `"Very accurate model (TM-score >= 0.9)"`.
-    - Per-residue distance error bar chart highlights any localized flexible loop deviations.
+  - **Verify**:
+    - Coverage Card reports: `100.0% coverage (76/76 residues aligned)`. No `<80%` warning.
+    - Superposition viewer renders AlphaFold (blue) and 1UBQ (orange) closely aligned.
+    - TM-Score $\approx 0.99$ (High Accuracy).
+    - RMSD $\approx 0.46$ Å.
+    - GDT-TS $\approx 100.0\%$.
+    - Per-residue distance error chart is displayed.
 
-### 4. Tab 4: Benchmark & Accuracy
+### Tab 4: Benchmark & Accuracy
 - [ ] **Empirical Benchmark Suite**:
   - Click **"Load Benchmark Results"**.
-  - **Expected Result**:
-    - **Headline Metric Cards**:
-      - Success Rate (TM $\ge$ 0.5): **100.0%** (95% Wilson CI: 72.2% – 100.0%).
-      - High Accuracy Rate (TM $\ge$ 0.9): **90.0%** (95% Wilson CI: 59.6% – 98.2%).
-      - Mean TM-Score: **0.9633**.
-      - Mean GDT-TS: **95.87%**.
-      - Mean RMSD: **0.831 Å**.
-    - **Benchmark Data Table**: Lists all 10 curated single-chain targets (<500 residues).
-    - **Stratified Analysis**: Compares pre-April 2018 training set targets (Mean TM: 0.9749) against post-cutoff novel evaluation targets (`7BWJ`, `7C22`, `8A0T`; Mean TM: 0.9361).
-    - Interactive distribution charts (TM-score bar chart and Mean pLDDT vs TM scatter plot).
-    - Click **"Download Results CSV"** to save `results.csv`.
+  - **Verify**:
+    - Headline cards display exact metrics: Success Rate **100.0%**, High Accuracy **90.0%**, Mean TM **0.9624**, Mean GDT-TS **95.80%**, Mean RMSD **0.831 Å**, Mean pLDDT **93.47**.
+    - Target table shows 10 rows with UniProt ranges properly reflected.
+    - Pre- vs post-cutoff stratified analysis is visible.
+    - Download CSV button functions properly.
 
-### 5. Tab 5: Custom In Silico Experiment (Point Mutation)
-- [ ] **Testing Mutation Sensitivity**:
-  - Target UniProt ID: `P0CG48` (Ubiquitin).
-  - Enter Mutation: `L8P` (Leucine at position 8 substituted by Proline, a known helix/loop perturbing residue).
+### Tab 5: In Silico Point Mutation
+- [ ] **Point Mutation Experiment**:
+  - Enter UniProt ID: `P0CG48`, Residue Range: `1-76`.
+  - Enter Mutation: `L8P` (Leucine 8 substituted by Proline).
   - Click **"Run Experiment & Compare"**.
-  - **Expected Result**: The app verifies that residue 8 in the wild-type sequence is indeed Leucine (`L`), predicts both structures, overlays mutant vs wild-type, and displays localized coordinate shifts.
-  - Review the explicit scientific disclaimer explaining why in silico predictions should not be confused with experimental folding free-energy measurements ($\Delta\Delta G$).
+  - **Verify**: Wild-type residue 8 is confirmed as Leucine (`L`). Wild-type vs mutant structural comparison is generated.
+  - Review the scientific disclaimer noting that static structure prediction does not compute $\Delta\Delta G$ folding stability.
 
 ---
 
-## ⏸️ Next Steps
+## 5. Test Honesty & Status Summary
 
-You may now:
-1. **Try it in Colab** using the steps above.
-2. Or, reply to this message and tell me to proceed directly to **Stage 10 (Comprehensive Documentation & Final QA)**.
+| Area | Status | Evidence / Notes |
+|---|---|---|
+| ColabFold CLI syntax | **TESTED LOCALLY** | Verified against Colab help text in `test_colabfold_contract.py` (5/5 passed). |
+| Notebook code cells | **TESTED LOCALLY** | Executed in `.venv` with mocked GPU/CLI in `test_notebook_execution.py` (3/3 passed). |
+| Data parsing & range slicing | **TESTED LOCALLY** | Verified with 10 targets in `test_stage_2.py` and `test_stage_3.py`. |
+| Real Colab GPU inference | **NOT TESTED (needs Colab GPU)** | ColabFold neural network forward pass requires Google Colab Tesla T4. |
+
+---
+
+## 6. MANUAL ACTIONS FOR USER
+
+Please execute the following steps to re-test in Google Colab:
+
+1. **Re-upload the Package to Google Drive**:
+   - In your Google Drive, go to the folder `protein_project/`.
+   - Delete the old `protein_structure_prediction.zip`.
+   - Upload the updated package from your local workspace:
+     `dist/protein_structure_prediction.zip` (0.85 MB).
+2. **Open the Notebook in Google Colab**:
+   - In Colab, open `notebook/AlphaFold_Project.ipynb`.
+   - Ensure the runtime is set to **T4 GPU** (`Runtime` ➡️ `Change runtime type` ➡️ `T4 GPU`).
+3. **Restart Cleanly**:
+   - Click **Runtime ➡️ Disconnect and delete runtime** (this clears previous packages and caches).
+   - Click **Runtime ➡️ Run all** (or `Ctrl + F9`).
+4. **Authorize Google Drive**:
+   - When Step 2 asks to connect Google Drive, click **Connect to Google Drive**.
+5. **Verify Notebook Execution**:
+   - Check that Step 3 prints the updated timestamp and `BUILD_INFO`.
+   - Check that Step 6 smoke test outputs: `ALL SELF-TESTS PASSED`.
+6. **Open Gradio App**:
+   - Click the public `https://...gradio.live` link printed in Step 8.
+   - Run through the checklist above and report the results!

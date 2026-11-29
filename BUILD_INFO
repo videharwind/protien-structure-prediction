@@ -1,0 +1,5 @@
+# Protein Structure Prediction Project - Build Information
+BUILD_TIMESTAMP=2026-11-29T17:03:34.795022+00:00
+GIT_COMMIT=81e450c12c08ddea968921254bdc4e3791957add
+RELEASE_STAGE=Stage 9 Colab Ready
+COLABFOLD_VERSION=v1.5.5
