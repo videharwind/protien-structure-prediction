@@ -1,0 +1,11 @@
+uniprot_id,pdb_id,chain,name,length,pdb_release_date,possibly_in_training_set
+P0CG48,1UBQ,A,Ubiquitin,76,1987-04-16,True
+P00698,1LYZ,A,Lysozyme C,129,1977-04-12,True
+P42212,1EMA,A,Green fluorescent protein,221,1996-11-08,True
+P02185,1MBN,A,Myoglobin,153,1976-05-19,True
+P32081,1CSP,A,Cold shock protein B,67,1995-05-12,True
+P0AA25,2TRX,A,Thioredoxin 1,108,1991-10-15,True
+P61823,7RSA,A,Ribonuclease A,124,1988-10-09,True
+P0DTC2,7BWJ,E,SARS-CoV-2 Spike RBD,194,2020-06-03,False
+P0DTC9,7C22,A,SARS-CoV-2 Nucleocapsid CTD,109,2020-05-20,False
+P36639,8A0T,A,Human MTH1 (NUDT1),154,2023-09-13,False

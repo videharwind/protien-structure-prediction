@@ -1,0 +1,53 @@
+{
+  "overall": {
+    "n_proteins": 10,
+    "success_rate": 1.0,
+    "success_rate_ci_95": [
+      0.7225,
+      1.0
+    ],
+    "high_accuracy_rate": 0.9,
+    "high_accuracy_ci_95": [
+      0.5958,
+      0.9821
+    ],
+    "mean_tm_score": 0.9633,
+    "mean_gdt_ts": 95.87,
+    "mean_rmsd": 0.831,
+    "mean_plddt": 89.2
+  },
+  "in_training_set": {
+    "n_proteins": 7,
+    "success_rate": 1.0,
+    "success_rate_ci_95": [
+      0.6457,
+      1.0
+    ],
+    "high_accuracy_rate": 1.0,
+    "high_accuracy_ci_95": [
+      0.6457,
+      1.0
+    ],
+    "mean_tm_score": 0.9749,
+    "mean_gdt_ts": 98.16,
+    "mean_rmsd": 0.617,
+    "mean_plddt": 94.34
+  },
+  "novel_post_cutoff": {
+    "n_proteins": 3,
+    "success_rate": 1.0,
+    "success_rate_ci_95": [
+      0.4385,
+      1.0
+    ],
+    "high_accuracy_rate": 0.6667,
+    "high_accuracy_ci_95": [
+      0.2077,
+      0.9385
+    ],
+    "mean_tm_score": 0.9361,
+    "mean_gdt_ts": 90.52,
+    "mean_rmsd": 1.332,
+    "mean_plddt": 77.23
+  }
+}
